@@ -419,4 +419,501 @@ void main() {
     }
     Object.keys(buckets).forEach(function (k) {
       var list = buckets[k];
-      if (list.length
+      if (list.length < 2) return;
+      var sx = 0, sy = 0, sz = 0;
+      list.forEach(function (j) { sx += nrm.getX(j); sy += nrm.getY(j); sz += nrm.getZ(j); });
+      var l = Math.hypot(sx, sy, sz) || 1;
+      list.forEach(function (j) { nrm.setXYZ(j, sx / l, sy / l, sz / l); });
+    });
+    nrm.needsUpdate = true;
+  })();
+
+  var planetMat = new THREE.ShaderMaterial({ uniforms: uniforms, vertexShader: VS, fragmentShader: FS_PLANET });
+  var planet = new THREE.Mesh(geo, planetMat);
+
+  // penanda lokasi Olympus Mons di permukaan (ikut berputar bersama planet)
+  var marker = new THREE.Mesh(
+    new THREE.SphereGeometry(0.018, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffb27a })
+  );
+  marker.position.copy(P_OLY).multiplyScalar(1 + OLY_H + 0.02);
+  planet.add(marker);
+
+  // hierarki: globe (orientasi bebas) > tiltGroup (kemiringan sumbu Mars) > planet dan bulan
+  var globe = new THREE.Group();
+  var tiltGroup = new THREE.Group();
+  tiltGroup.add(planet);
+  globe.add(tiltGroup);
+  scene.add(globe);
+
+  /* ----- Bulan: Phobos dan Deimos (skala visual, periode sesuai data) ----- */
+  // Periode asli (detik) dari data NASA: Phobos 7 jam 39 menit, Deimos 30 jam 18 menit
+  var PHOBOS_T = 27540, DEIMOS_T = 109080;
+  var MOONS = [
+    { name: "Phobos", orbit: 1.55, radius: 0.085, stretch: [1.2, 0.95, 0.85], incl: 0.018,
+      period: 40, phase: 0.6, tint: [0.46, 0.41, 0.37], ampl: 0.18, seed: 3.1,
+      crater: [1, 0.3, 0.2], craterR: 0.42, craterDepth: 0.12 },
+    // periode Deimos sekitar 4 kali Phobos, sama seperti data asli
+    { name: "Deimos", orbit: 2.45, radius: 0.048, stretch: [1.1, 1.0, 0.95], incl: 0.031,
+      period: 40 * DEIMOS_T / PHOBOS_T, phase: 2.4, tint: [0.52, 0.48, 0.44], ampl: 0.12, seed: 7.7,
+      crater: null, craterR: 0, craterDepth: 0 }
+  ];
+
+  function makeMoonMesh(m) {
+    var g = new THREE.SphereGeometry(1, 40, 28);
+    var pos = g.attributes.position;
+    var v = new THREE.Vector3();
+    var cdir = m.crater ? new THREE.Vector3(m.crater[0], m.crater[1], m.crater[2]).normalize() : null;
+    for (var i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).normalize();
+      var n = fbmCpu(v.x * 2.2 + m.seed, v.y * 2.2, v.z * 2.2) - 0.5;
+      var r = 1 + m.ampl * n;
+      if (cdir) {
+        var ang = v.angleTo(cdir);
+        if (ang < m.craterR) {
+          var t = ang / m.craterR;
+          r -= m.craterDepth * (1 - t * t);
+        }
+      }
+      v.multiplyScalar(r);
+      v.x *= m.stretch[0] * m.radius;
+      v.y *= m.stretch[1] * m.radius;
+      v.z *= m.stretch[2] * m.radius;
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    pos.needsUpdate = true;
+    g.computeVertexNormals();
+    var mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSunView: uniforms.uSunView,
+        uTint: { value: new THREE.Vector3(m.tint[0], m.tint[1], m.tint[2]) },
+        uCrater: { value: cdir ? cdir : new THREE.Vector3(0, 1, 0) },
+        uCraterCos: { value: Math.cos(m.craterR) },
+        uCraterOn: { value: cdir ? 1 : 0 },
+        uSeed: { value: m.seed }
+      },
+      vertexShader: VS,
+      fragmentShader: FS_MOON
+    });
+    return new THREE.Mesh(g, mat);
+  }
+
+  var orbitMats = [];
+  MOONS.forEach(function (m) {
+    m.mesh = makeMoonMesh(m);
+    m.holder = new THREE.Group();
+    m.holder.add(m.mesh);
+    m.mesh.position.set(m.orbit, 0, 0);
+    tiltGroup.add(m.holder);
+
+    var pts = [];
+    for (var k = 0; k <= 128; k++) {
+      var a = k / 128 * Math.PI * 2;
+      pts.push(new THREE.Vector3(Math.cos(a) * m.orbit, 0, -Math.sin(a) * m.orbit));
+    }
+    var lineMat = new THREE.LineBasicMaterial({ color: 0xffe0c8, transparent: true, opacity: 0, depthWrite: false });
+    var line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), lineMat);
+    line.rotation.x = m.incl;
+    tiltGroup.add(line);
+    orbitMats.push(lineMat);
+  });
+
+  // lingkaran lama dari versi sebelumnya disembunyikan, digantikan bulan 3D
+  ["m1", "m2"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
+
+  /* ----- Ukuran kanvas ----- */
+  function resize() {
+    var s = Math.max(120, pw.clientWidth) * K;
+    renderer.setPixelRatio(Math.min(dpr, Math.max(0.8, 2048 / s)));
+    renderer.setSize(s, s, false);
+    camera.aspect = 1;
+    camera.updateProjectionMatrix();
+  }
+  resize();
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(pw);
+  else window.addEventListener("resize", resize);
+
+  /* ----- Panel informasi Olympus Mons, tombol, dan gaya ----- */
+  var panelStyle = document.createElement("style");
+  panelStyle.textContent =
+    ".loc-card{cursor:pointer;transition:border-color .4s ease,transform .4s ease}" +
+    ".loc-card:hover,.loc-card:focus-visible{border-color:rgba(255,106,43,.6);transform:translateY(-2px);outline:none}" +
+    ".loc-panel{position:fixed;left:18px;top:92px;z-index:27;max-width:270px;padding:16px 18px;border-radius:10px;" +
+    "background:rgba(12,10,20,.6);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);" +
+    "color:#eceaf2;font-family:'Manrope',system-ui,sans-serif;font-size:13px;line-height:1.55;transition:opacity .6s ease}" +
+    ".loc-panel[hidden]{display:none}" +
+    ".loc-panel h4{font-family:'Syne',system-ui,sans-serif;font-size:18px;margin-bottom:6px}" +
+    ".loc-panel dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.06em;color:#a9a5b8}" +
+    ".loc-panel dd{color:#eceaf2;margin:0}" +
+    ".loc-panel p{margin-top:10px;color:#a9a5b8;font-size:12px}" +
+    ".sim-ctrl{position:fixed;left:18px;bottom:22px;z-index:26;display:flex;flex-wrap:wrap;gap:8px;max-width:calc(100vw - 150px)}" +
+    ".sim-ctrl button{min-width:44px;height:34px;padding:0 12px;border-radius:3px;border:1px solid rgba(255,255,255,.16);" +
+    "background:rgba(12,10,20,.55);color:#eceaf2;font-family:'Space Mono',ui-monospace,Menlo,monospace;font-size:10px;" +
+    "letter-spacing:.14em;text-transform:uppercase;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);" +
+    "transition:border-color .3s,background .3s}" +
+    ".sim-ctrl button:hover,.sim-ctrl button:focus-visible{border-color:#ff6a2b;outline:none}" +
+    ".sim-ctrl button[aria-pressed=\"false\"]{color:#8b8798}" +
+    ".sys-btn{position:fixed;right:70px;bottom:22px;z-index:26;padding:9px 14px;border-radius:3px;" +
+    "border:1px solid rgba(255,255,255,.16);background:rgba(12,10,20,.55);color:#eceaf2;" +
+    "font-family:'Space Mono',ui-monospace,Menlo,monospace;font-size:10px;letter-spacing:.18em;" +
+    "text-transform:uppercase;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);" +
+    "transition:border-color .3s,background .3s}" +
+    ".sys-btn:hover,.sys-btn:focus-visible{border-color:#ff6a2b;outline:none}" +
+    ".sys-note{position:fixed;right:70px;bottom:62px;z-index:26;max-width:260px;" +
+    "font-family:'Space Mono',ui-monospace,Menlo,monospace;font-size:9px;letter-spacing:.12em;line-height:1.5;" +
+    "text-transform:uppercase;color:#a9a5b8;text-align:right;opacity:0;transition:opacity .4s ease;pointer-events:none}" +
+    ".sys-note.on{opacity:1}" +
+    "@media (max-width:700px){.sys-btn,.sys-note{right:18px}}";
+  document.head.appendChild(panelStyle);
+
+  var panel = document.createElement("div");
+  panel.className = "loc-panel";
+  panel.hidden = true;
+  panel.innerHTML =
+    "<h4>Olympus Mons</h4>" +
+    "<dl><dt>Ketinggian</dt><dd>sekitar 22 km</dd>" +
+    "<dt>Diameter dasar</dt><dd>sekitar 600 km</dd>" +
+    "<dt>Kaldera</dt><dd>sekitar 80 km</dd></dl>" +
+    "<p>Gunung berapi perisai terbesar di tata surya. Lerengnya landai karena terbentuk dari lava yang mengalir berulang kali.</p>" +
+    "<p>Relief dalam visualisasi ini dilebih-lebihkan agar terlihat.</p>";
+  document.body.appendChild(panel);
+
+  var ctrlBox = document.createElement("div");
+  ctrlBox.className = "sim-ctrl";
+  ctrlBox.innerHTML =
+    '<button type="button" id="simPlay">Jeda</button>' +
+    '<button type="button" id="simSpeed">1×</button>' +
+    '<button type="button" id="simAuto" aria-pressed="true">Auto</button>' +
+    '<button type="button" id="simOrbit" aria-pressed="true">Orbit</button>' +
+    '<button type="button" id="simOly">Olympus</button>' +
+    '<button type="button" id="simPlanet">Planet</button>' +
+    '<button type="button" id="simReset">Reset</button>';
+  document.body.appendChild(ctrlBox);
+
+  var sysBtn = document.createElement("button");
+  sysBtn.type = "button";
+  sysBtn.className = "sys-btn";
+  sysBtn.textContent = "Lihat sistem";
+  sysBtn.setAttribute("aria-pressed", "false");
+  document.body.appendChild(sysBtn);
+
+  var sysNote = document.createElement("div");
+  sysNote.className = "sys-note";
+  sysNote.textContent = "Skala visual, bukan ukuran dan jarak sebenarnya";
+  document.body.appendChild(sysNote);
+
+  var $ = function (id) { return document.getElementById(id); };
+  var simPlay = $("simPlay"), simSpeed = $("simSpeed"), simAuto = $("simAuto"), simOrbit = $("simOrbit");
+  var simOly = $("simOly"), simPlanet = $("simPlanet"), simReset = $("simReset");
+
+  /* ----- Keadaan simulasi ----- */
+  var paused = false, orbitOn = true, autoOn = true, speedIdx = 1, systemView = false;
+  var SPEEDS = [0.5, 1, 2, 4];
+  var autoRate = reduce ? 0 : 0.05;     // rotasi harian Mars (rad/detik)
+  var simT = 0;                          // waktu simulasi bulan (detik)
+  var mode = "free";                     // "free" | "goto" | "return"
+  var goal = null;                       // lokasi tujuan saat mode "goto"
+  var dragging = false, lastX = 0, lastY = 0, pinch = 0, lastInteract = -10;
+  var mom = { x: 0, y: 0 };              // momentum rotasi (rad per frame)
+  var pts = {};
+  var DRAG_K = 0.0055;                   // rad per piksel seret
+
+  function count() { return Object.keys(pts).length; }
+  function pinchDist() {
+    var ids = Object.keys(pts);
+    var a = pts[ids[0]], b = pts[ids[1]];
+    return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  }
+
+  function zoomBy(k) {
+    var lo = mode === "goto" ? EXPLORE_MIN : DIST_MIN;
+    camDistT = clamp(camDistT * k, lo, DIST_MAX);
+  }
+
+  // putar globe dengan sudut (rad) di sekitar sumbu layar X dan Y
+  function applyDelta(ax, ay) {
+    var qx = new THREE.Quaternion().setFromAxisAngle(AX_X, ax);
+    var qy = new THREE.Quaternion().setFromAxisAngle(AX_Y, ay);
+    globe.quaternion.premultiply(qy.multiply(qx));
+  }
+
+  function setPanel(on) { panel.hidden = !on; }
+
+  function cancelGoto() {
+    if (mode === "goto") {
+      mode = "free";
+      goal = null;
+      setPanel(false);
+      camDistT = clamp(camDistT, DIST_MIN, DIST_MAX);
+    }
+  }
+
+  // kamera menuju lokasi di planet, dengan transisi halus
+  function gotoLoc(latDeg, lonDeg, dist, showPanel) {
+    goal = { P: dirFromLatLon(latDeg, lonDeg), panel: !!showPanel };
+    mode = "goto";
+    mom.x = 0; mom.y = 0;
+    camDistT = dist;
+    setPanel(!!showPanel);
+    lastInteract = performance.now() / 1000;
+  }
+
+  function returnToPlanet() {
+    goal = null;
+    mode = "return";
+    mom.x = 0; mom.y = 0;
+    setPanel(false);
+    camDistT = systemView ? DIST_SYS : DIST;
+  }
+
+  function resetAll() {
+    returnToPlanet();
+    autoOn = true;
+    paused = false;
+    orbitOn = true;
+    speedIdx = 1;
+    simPlay.textContent = "Jeda";
+    simSpeed.textContent = "1×";
+    simAuto.setAttribute("aria-pressed", "true");
+    simOrbit.setAttribute("aria-pressed", "true");
+  }
+
+  /* ----- Tombol kontrol ----- */
+  simPlay.addEventListener("click", function () {
+    paused = !paused;
+    simPlay.textContent = paused ? "Main" : "Jeda";
+  });
+  simSpeed.addEventListener("click", function () {
+    speedIdx = (speedIdx + 1) % SPEEDS.length;
+    simSpeed.textContent = SPEEDS[speedIdx] + "×";
+  });
+  simAuto.addEventListener("click", function () {
+    autoOn = !autoOn;
+    simAuto.setAttribute("aria-pressed", autoOn ? "true" : "false");
+  });
+  simOrbit.addEventListener("click", function () {
+    orbitOn = !orbitOn;
+    simOrbit.setAttribute("aria-pressed", orbitOn ? "true" : "false");
+  });
+  simOly.addEventListener("click", function () {
+    systemView = false;
+    sysBtn.textContent = "Lihat sistem";
+    sysBtn.setAttribute("aria-pressed", "false");
+    sysNote.classList.remove("on");
+    gotoLoc(OLY_LAT, OLY_LON, EXPLORE_DIST, true);
+  });
+  simPlanet.addEventListener("click", returnToPlanet);
+  simReset.addEventListener("click", resetAll);
+
+  sysBtn.addEventListener("click", function () {
+    systemView = !systemView;
+    cancelGoto();
+    camDistT = systemView ? DIST_SYS : DIST;
+    sysBtn.textContent = systemView ? "Kembali" : "Lihat sistem";
+    sysBtn.setAttribute("aria-pressed", systemView ? "true" : "false");
+    sysNote.classList.toggle("on", systemView);
+  });
+
+  // kartu di bagian Fakta: Olympus Mons dan Valles Marineris
+  var LOC = {
+    "Olympus Mons": { lat: OLY_LAT, lon: OLY_LON, panel: true },
+    "Valles Marineris": { lat: -8.5, lon: -68, panel: false }
+  };
+  document.querySelectorAll("#menarik .card").forEach(function (card) {
+    var b = card.querySelector("b");
+    var name = b && b.textContent.trim();
+    if (!name || !LOC[name]) return;
+    card.classList.add("loc-card");
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-label", "Lihat " + name + " di planet");
+    var go = function () { gotoLoc(LOC[name].lat, LOC[name].lon, EXPLORE_DIST, LOC[name].panel); };
+    card.addEventListener("click", go);
+    card.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+    });
+  });
+
+  /* ----- Seret, momentum, dan cubit (rotasi bebas 360°) ----- */
+  hit.addEventListener("pointerdown", function (e) {
+    pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+    try { hit.setPointerCapture(e.pointerId); } catch (err) {}
+    if (count() === 1) {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      mom.x = 0; mom.y = 0;
+      cancelGoto();
+      mode = "free";
+      lastInteract = performance.now() / 1000;
+    }
+    if (count() === 2) { dragging = false; pinch = pinchDist(); }
+  });
+
+  hit.addEventListener("pointermove", function (e) {
+    if (!pts[e.pointerId]) return;
+    pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (count() === 2) {
+      var d = pinchDist();
+      if (pinch > 0) zoomBy(pinch / d);
+      pinch = d;
+      return;
+    }
+    if (dragging) {
+      var dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      var ax = dy * DRAG_K, ay = dx * DRAG_K;
+      applyDelta(ax, ay);
+      mom.x = ax;
+      mom.y = ay;
+      lastInteract = performance.now() / 1000;
+    }
+  });
+
+  function endPointer(e) {
+    delete pts[e.pointerId];
+    var left = count();
+    if (left === 0) dragging = false;
+    if (left === 1) {
+      var k = Object.keys(pts)[0];
+      dragging = true;
+      lastX = pts[k].x;
+      lastY = pts[k].y;
+    }
+    if (left < 2) pinch = 0;
+    lastInteract = performance.now() / 1000;
+  }
+  hit.addEventListener("pointerup", endPointer);
+  hit.addEventListener("pointercancel", endPointer);
+
+  hit.addEventListener("wheel", function (e) {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoomBy(e.deltaY > 0 ? 1.08 : 0.92);
+  }, { passive: false });
+
+  function bind(id, fn) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("click", fn);
+  }
+  bind("zin", function () { zoomBy(0.85); });
+  bind("zout", function () { zoomBy(1.18); });
+  bind("zreset", function () { returnToPlanet(); });
+
+  // arah cahaya ikut gerakan mouse
+  window.addEventListener("pointermove", function (e) {
+    if (reduce) return;
+    var x = e.clientX / window.innerWidth - 0.5;
+    var y = e.clientY / window.innerHeight - 0.5;
+    sunWorld.set(-0.75 + x * 0.5, 0.35 - y * 0.4, 0.55).normalize();
+  }, { passive: true });
+
+  /* ----- Antarmuka untuk script.js ----- */
+  var tiltBase = 0.44, tilt = 0.44;
+  api.setTheme = function (rgb, t) {
+    uniforms.uRim.value.set(rgb[0], rgb[1], rgb[2]);
+    tiltBase = t;
+  };
+  api.nudge = function (amount) {
+    mom.y = clamp(mom.y + amount, -0.05, 0.05);
+  };
+  api.focusOn = function (lat, lon) { gotoLoc(lat, lon, EXPLORE_DIST, false); };
+
+  /* ----- Loop render (berbasis delta time) ----- */
+  var q = new THREE.Quaternion(), goalQ = new THREE.Quaternion(), vTmp = new THREE.Vector3();
+  var running = true, rafId = 0;
+  var last = performance.now(), t0 = last, ema = 1 / 60, frames = 0;
+
+  function frame(now) {
+    if (!running) return;
+    rafId = requestAnimationFrame(frame);
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    var t = (now - t0) / 1000;
+    var f60 = dt * 60;                              // faktor untuk kecepatan konsisten di semua perangkat
+    var nowS = now / 1000;
+
+    // momentum setelah seret dilepas
+    if (mode === "free" && !dragging && (Math.abs(mom.x) + Math.abs(mom.y)) > 0.00005) {
+      applyDelta(mom.x, mom.y);
+      var decay = Math.pow(0.93, f60);
+      mom.x *= decay;
+      mom.y *= decay;
+    }
+
+    // rotasi harian Mars: berhenti saat jeda, saat berinteraksi, atau saat menuju lokasi
+    var idle = nowS - lastInteract > 2.5;
+    if (mode === "free" && autoOn && !paused && !dragging && idle) {
+      planet.rotation.y += autoRate * dt * SPEEDS[speedIdx];
+    }
+
+    // menuju lokasi (Olympus Mons, dll.): putaran harian dihentikan agar lokasi tetap di depan
+    if (mode === "goto" && goal) {
+      planet.rotation.y *= Math.pow(0.92, f60);
+      vTmp.copy(goal.P).applyAxisAngle(AX_Y, planet.rotation.y).applyAxisAngle(AX_Z, tilt);
+      goalQ.setFromUnitVectors(vTmp.normalize(), AX_Z);
+      globe.quaternion.slerp(goalQ, 1 - Math.pow(0.94, f60));
+    }
+
+    // kembali ke tampilan planet utuh
+    if (mode === "return") {
+      globe.quaternion.slerp(IDENT, 1 - Math.pow(0.92, f60));
+      planet.rotation.y *= Math.pow(0.95, f60);
+      if (globe.quaternion.angleTo(IDENT) < 0.003) mode = "free";
+    }
+
+    // kemiringan sumbu dan jarak kamera mengikuti target dengan halus
+    tilt += (tiltBase - tilt) * (1 - Math.pow(0.95, f60));
+    tiltGroup.rotation.z = tilt;
+    camDist += (camDistT - camDist) * (1 - Math.pow(0.92, f60));
+    camera.position.set(0, 0, camDist);
+    uniforms.uTime.value = t;
+
+    // bulan mengorbit sesuai periode (dihentikan saat jeda)
+    simT += dt * (reduce || paused ? 0 : SPEEDS[speedIdx]);
+    MOONS.forEach(function (m) {
+      m.holder.rotation.set(m.incl, m.phase + Math.PI * 2 * simT / m.period, 0);
+    });
+    var orbitTarget = orbitOn ? (systemView ? 0.22 : 0.08) : 0;
+    orbitMats.forEach(function (mat) {
+      mat.opacity += (orbitTarget - mat.opacity) * (1 - Math.pow(0.92, f60));
+    });
+
+    // arah matahari di ruang objek (ikut seluruh orientasi) dan di ruang kamera
+    planet.getWorldQuaternion(q).invert();
+    uniforms.uSunObj.value.copy(sunWorld).applyQuaternion(q);
+    camera.updateMatrixWorld();
+    uniforms.uSunView.value.copy(sunWorld).transformDirection(camera.matrixWorldInverse);
+
+    renderer.render(scene, camera);
+
+    // turunkan resolusi otomatis kalau frame rate rendah
+    ema = ema * 0.95 + dt * 0.05;
+    if (++frames % 90 === 0 && ema > 1 / 36 && dpr > 0.8) {
+      dpr = Math.max(0.8, dpr - 0.1);
+      renderer.setPixelRatio(dpr);
+      resize();
+    }
+  }
+
+  // hemat baterai: berhenti saat tab tidak dilihat
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      running = false;
+      cancelAnimationFrame(rafId);
+    } else if (!running) {
+      running = true;
+      last = performance.now();
+      rafId = requestAnimationFrame(frame);
+    }
+  });
+
+  cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); fail(); });
+
+  api.ok = true;
+  rafId = requestAnimationFrame(frame);
+})();
