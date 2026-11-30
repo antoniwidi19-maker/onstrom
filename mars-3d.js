@@ -1,5 +1,5 @@
 /* =========================================================
-   MARS — mars-3d.js (versi 5)
+   MARS — mars-3d.js (versi 6)
    Sistem Mars 3D dengan Three.js:
    - Planet Mars: tekstur foto (mars-texture.jpg), cahaya dari Matahari,
      tepi planet lebih gelap, atmosfer tipis di tepi
@@ -28,6 +28,8 @@
     if (pw) pw.classList.add("nogl");
     var z = document.querySelector(".zoom");
     if (z) z.style.display = "none";
+    var h = document.querySelector(".pw-hit");
+    if (h) h.style.display = "none";
   }
   if (!pw || !cv || typeof THREE === "undefined") { fail(); return; }
 
@@ -36,9 +38,19 @@
   cleanStyle.textContent =
     ".ghost,.rays{display:none!important}" +
     ".pw::before{display:none!important}" +
-    ".pf{animation:none!important}" +
+    ".pf{animation:none!important;overflow:visible!important}" +
+    ".pw{overflow:visible!important}" +
+    "#cv{left:-70%!important;top:-70%!important;width:240%!important;height:240%!important;inset:auto!important;pointer-events:none!important}" +
+    ".pw-hit{position:absolute;inset:0;z-index:3;pointer-events:auto;touch-action:pan-y;cursor:grab}" +
+    ".pw-hit:active{cursor:grabbing}" +
     "@media (min-width:701px){.pw{top:42%!important}}";
   document.head.appendChild(cleanStyle);
+
+  // area sentuh (seukuran planet) terpisah dari kanvas, supaya kanvas yang lebih besar tidak menangkap klik di sekitarnya
+  var hit = document.createElement("div");
+  hit.className = "pw-hit";
+  hit.setAttribute("aria-hidden", "true");
+  pw.querySelector(".pf").appendChild(hit);
 
   /* ----- Shader ----- */
   var VS = [
@@ -274,7 +286,10 @@ void main() {
   renderer.setPixelRatio(dpr);
   renderer.setClearColor(0x000000, 0);
 
-  var DIST = 5.0, DIST_MIN = 4.2, DIST_MAX = 10.0, DIST_FOCUS = 4.5, DIST_SYS = 10.0;
+  // K: kanvas 2,4× ukuran planet. Jarak kamera dikalikan K agar ukuran planet di layar tetap sama,
+  // sehingga cincin orbit Deimos tidak lagi terpotong di tepi kanvas
+  var K = 2.4;
+  var DIST = 5.0 * K, DIST_MIN = 4.2 * K, DIST_MAX = 10.0 * K, DIST_FOCUS = 4.5 * K, DIST_SYS = 10.0 * K;
   var scene = new THREE.Scene();
   var camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
   var camDist = DIST, camDistT = DIST;
@@ -436,7 +451,8 @@ void main() {
   });
 
   function resize() {
-    var s = Math.max(120, pw.clientWidth);
+    var s = Math.max(120, pw.clientWidth) * K;
+    renderer.setPixelRatio(Math.min(dpr, Math.max(0.8, 2048 / s)));
     renderer.setSize(s, s, false);
     camera.aspect = 1;
     camera.updateProjectionMatrix();
@@ -608,15 +624,15 @@ void main() {
   simReset.addEventListener("click", resetView);
 
   /* ----- Seret dan cubit ----- */
-  cv.addEventListener("pointerdown", function (e) {
+  hit.addEventListener("pointerdown", function (e) {
     releaseFocus();
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
-    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    try { hit.setPointerCapture(e.pointerId); } catch (err) {}
     if (count() === 1) { dragging = true; lastX = e.clientX; lastY = e.clientY; }
     if (count() === 2) { dragging = false; pinch = pinchDist(); }
   });
 
-  cv.addEventListener("pointermove", function (e) {
+  hit.addEventListener("pointermove", function (e) {
     if (!pts[e.pointerId]) return;
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     if (count() === 2) {
@@ -647,10 +663,10 @@ void main() {
     }
     if (left < 2) pinch = 0;
   }
-  cv.addEventListener("pointerup", endPointer);
-  cv.addEventListener("pointercancel", endPointer);
+  hit.addEventListener("pointerup", endPointer);
+  hit.addEventListener("pointercancel", endPointer);
 
-  cv.addEventListener("wheel", function (e) {
+  hit.addEventListener("wheel", function (e) {
     if (!e.ctrlKey) return;
     e.preventDefault();
     zoomBy(e.deltaY > 0 ? 1.08 : 0.92);
