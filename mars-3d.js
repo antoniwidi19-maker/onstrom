@@ -40,10 +40,10 @@
     "#cv{left:-70%!important;top:-70%!important;width:240%!important;height:240%!important;inset:auto!important;pointer-events:none!important}" +
     ".pw-hit{position:absolute;inset:0;z-index:3;pointer-events:auto;touch-action:pan-y;cursor:grab}" +
     ".pw-hit:active{cursor:grabbing}" +
-    "#pw{left:50%!important;margin:0!important;transform:translate(calc(-50% + var(--x,0px)),-50%) scale(var(--s,1))!important}" +
+    "#pw{left:50%!important;margin:0!important;transform:translate(calc(-50% + var(--x,0px)),calc(-50% + var(--sy,0px))) scale(var(--s,1))!important}" +
     "@media (min-width:701px){" +
     "#pw{top:36%!important;left:64%!important;width:min(72vmin,680px)!important;" +
-    "transform:translate(calc(-50% + clamp(-10vw,var(--x,0px),10vw)),-50%) scale(var(--s,1))!important}" +
+    "transform:translate(calc(-50% + clamp(-10vw,var(--x,0px),10vw)),calc(-50% + var(--sy,0px))) scale(var(--s,1))!important}" +
     "}";
   document.head.appendChild(cleanStyle);
 
@@ -823,6 +823,16 @@ void main() {
   };
   api.focusOn = function (lat, lon) { gotoLoc(lat, lon, EXPLORE_DIST, false); };
 
+  /* ----- Gerak naik-turun planet mengikuti scroll ----- */
+  // Planet naik perlahan saat halaman di-scroll ke bawah, dan turun lagi saat scroll ke atas.
+  // Nilai dihaluskan (easing) di setiap frame, jadi tidak melompat.
+  var scrollLift = 0;
+  function scrollTarget() {
+    if (reduce) return 0;
+    var maxRise = window.innerHeight * (mobile ? 0.22 : 0.45);
+    return -Math.min(window.scrollY * 0.35, maxRise);
+  }
+
   /* ----- Loop render (berbasis delta time) ----- */
   var q = new THREE.Quaternion(), goalQ = new THREE.Quaternion(), vTmp = new THREE.Vector3();
   var running = true, rafId = 0;
@@ -871,6 +881,10 @@ void main() {
     tiltGroup.rotation.z = tilt;
     camDist += (camDistT - camDist) * (1 - Math.pow(0.92, f60));
     camera.position.set(0, 0, camDist);
+
+    // gerak naik-turun mengikuti scroll (dihaluskan)
+    scrollLift += (scrollTarget() - scrollLift) * (1 - Math.pow(0.9, f60));
+    pw.style.setProperty("--sy", scrollLift.toFixed(1) + "px");
     uniforms.uTime.value = t;
 
     // bulan mengorbit sesuai periode (dihentikan saat jeda)
