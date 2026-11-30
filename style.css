@@ -1,6 +1,7 @@
 /* =========================================================
    MARS — style.css (penyempurnaan visual luar angkasa)
-   Struktur dan isi section tidak diubah.
+   Versi lengkap. Semua section dan class yang dipakai
+   index.html, mars-3d.js, dan script.js sudah ada di sini.
    ========================================================= */
 
 @property --acc {
@@ -141,21 +142,18 @@ nav.top .l a {
 }
 nav.top .l a:hover { color: var(--fg); }
 
-/* Menu digeser ke kanan. Ruang di kanan disisakan untuk tombol LOGIN */
+/* Menu digeser ke kiri, ruang kanan disisakan untuk tombol LOGIN */
 nav.top .l {
   margin-left: auto;
   margin-right: 150px;
   align-items: center;
   gap: 30px;
 }
-/* Tombol LOGIN (dari auth.js) pindah ke kanan atas, sejajar dengan menu */
-#authBtn,
-.auth-btn {
+
+/* Tombol LOGIN (dibuat oleh auth.js) sejajar dengan menu di kanan atas */
+#marsAuthButton {
   top: 13px !important;
   right: 5vw !important;
-  bottom: auto !important;
-  left: auto !important;
-  z-index: 26 !important;
 }
 
 /* ---------- Tombol ---------- */
@@ -445,6 +443,229 @@ p {
   letter-spacing: 0;
 }
 
-/* Batang perbandingan */
+/* ---------- Batang perbandingan (Bumi vs Mars) ---------- */
 .bars {
-  display:
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 28px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: var(--mute);
+}
+.bars > div {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-items: center;
+  gap: 14px;
+}
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  width: var(--w, 0%);
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff6a2b, #ffb27a);
+  box-shadow: 0 0 14px rgba(255, 106, 43, 0.5);
+}
+
+/* ---------- Kartu fakta ---------- */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 26px;
+}
+.card {
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(12, 10, 20, 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  color: var(--mute);
+  transition: border-color 0.4s ease;
+}
+.card b {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  text-transform: none;
+  color: var(--fg);
+}
+/* Kartu di section Fakta: teks biasa, bukan huruf kapital */
+#menarik .cards { grid-template-columns: 1fr; }
+#menarik .card {
+  font-family: var(--body);
+  font-size: 14px;
+  letter-spacing: 0;
+  line-height: 1.6;
+  text-transform: none;
+  color: var(--mute);
+}
+#menarik .card b { font-size: 18px; }
+
+/* ---------- Garis waktu (ol.tl) ---------- */
+.tl {
+  list-style: none;
+  margin-top: 24px;
+  padding-left: 22px;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+.tl li {
+  position: relative;
+  padding-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--mute);
+}
+.tl li:last-child { padding-bottom: 0; }
+.tl li::before {
+  content: "";
+  position: absolute;
+  left: -26px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--acc);
+  box-shadow: 0 0 12px var(--acc);
+}
+.tl li b {
+  display: block;
+  margin-bottom: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--acc);
+}
+
+/* ---------- Footer ---------- */
+.foot {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 56px 7vw 40px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, transparent, rgba(7, 6, 10, 0.92) 45%);
+}
+.foot p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6f6a7e;
+  max-width: 62ch;
+}
+.social {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.social-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.ig-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 10px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(12, 10, 20, 0.55);
+  color: var(--fg);
+  text-decoration: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: border-color 0.3s, transform 0.3s;
+}
+.ig-link:hover,
+.ig-link:focus-visible {
+  border-color: #d62976;
+  transform: translateY(-2px);
+  outline: none;
+}
+.ig-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.04);
+}
+.ig-icon svg { width: 20px; height: 20px; }
+.ig-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.ig-name {
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 700;
+}
+.ig-user {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--mute);
+}
+.ig-arrow {
+  font-family: var(--mono);
+  color: var(--acc);
+  transition: transform 0.3s;
+}
+.ig-link:hover .ig-arrow { transform: translateX(4px); }
+
+/* ---------- Gerak dikurangi (pengaturan sistem) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .neb,
+  .hint i,
+  .pw::before,
+  .pf,
+  .nogl .pf::after { animation: none !important; }
+  .txt > *,
+  [data-split] .w { transition: none !important; }
+}
+
+/* ---------- HP (layar ≤ 700px) ---------- */
+@media (max-width: 700px) {
+  nav.top { padding: 14px 5vw; }
+  nav.top .l {
+    gap: 14px;
+    margin-right: 96px;
+    max-width: 58vw;
+    overflow-x: auto;
+    scrollbar-width: none;
+    font-size: 9px;
+    letter-spacing: 0.12em;
+  }
+  nav.top .l::-webkit-scrollbar { display: none; }
+
+  section { padding: 0 6vw; }
+  .cards { grid-template-columns: 1fr; }
+  .card b { font-size: 19px; }
+  .foot { padding: 44px 6vw 32px; }
+}
