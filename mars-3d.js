@@ -1,5 +1,5 @@
 /* =========================================================
-   MARS — mars-3d.js (versi 7, final)
+   MARS — mars-3d.js (versi 8)
    Planet Mars 3D interaktif dengan Three.js:
    - Rotasi bebas 360° (quaternion): seret mouse atau satu jari, lalu momentum
    - Rotasi harian otomatis, berhenti saat pengguna berinteraksi
@@ -7,6 +7,7 @@
    - Mode eksplorasi: kamera menuju Olympus Mons, penanda lokasi, dan panel info
    - Phobos dan Deimos mengorbit di bidang ekuator Mars
    - Kontrol: Jeda, kecepatan, Auto, Orbit, Olympus, Planet, Reset, Lihat sistem
+   - Planet dipusatkan di desktop; di HP mengikuti tata letak CSS
    - Berhenti saat tab tidak aktif; jika WebGL tidak ada, pakai cadangan CSS (.nogl)
    Catatan: skala jarak, ukuran bulan, dan tinggi gunung sengaja diperbesar agar terlihat.
    ========================================================= */
@@ -39,7 +40,8 @@
     ".pw{overflow:visible!important}" +
     "#cv{left:-70%!important;top:-70%!important;width:240%!important;height:240%!important;inset:auto!important;pointer-events:none!important}" +
     ".pw-hit{position:absolute;inset:0;z-index:3;pointer-events:auto;touch-action:pan-y;cursor:grab}" +
-    ".pw-hit:active{cursor:grabbing}";
+    ".pw-hit:active{cursor:grabbing}" +
+    "@media (min-width:701px){.pw{top:42%!important}}";
   document.head.appendChild(cleanStyle);
 
   // area sentuh (seukuran planet) terpisah dari kanvas, supaya kanvas yang lebih besar tidak menangkap klik di sekitarnya
@@ -530,6 +532,28 @@ void main() {
   resize();
   if (window.ResizeObserver) new ResizeObserver(resize).observe(pw);
   else window.addEventListener("resize", resize);
+
+  /* ----- Pusatkan planet di layar (desktop) ----- */
+  // Posisi diukur saat hero terlihat (scroll paling atas), lalu disimpan sebagai margin.
+  // Section lain tetap memakai pergeseran dari script.js. Di HP, tata letak mengikuti CSS.
+  function centerPlanet() {
+    if (window.innerWidth <= 700) {
+      pw.style.marginLeft = "";
+      pw.style.marginTop = "";
+      return;
+    }
+    if (window.scrollY > 80) return;
+    pw.style.marginLeft = "0px";
+    pw.style.marginTop = "0px";
+    var r = pw.getBoundingClientRect();
+    pw.style.marginLeft = (window.innerWidth / 2 - (r.left + r.width / 2)) + "px";
+    pw.style.marginTop = (window.innerHeight * 0.42 - (r.top + r.height / 2)) + "px";
+  }
+  centerPlanet();
+  window.addEventListener("load", centerPlanet);
+  window.addEventListener("resize", centerPlanet);
+  setTimeout(centerPlanet, 300);
+  setTimeout(centerPlanet, 2500);
 
   /* ----- Panel informasi Olympus Mons, tombol, dan gaya ----- */
   var panelStyle = document.createElement("style");
