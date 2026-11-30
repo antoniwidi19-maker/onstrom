@@ -1,17 +1,14 @@
 /* =========================================================
-   MARS — mars-3d.js (versi 6)
-   Sistem Mars 3D dengan Three.js:
-   - Planet Mars: tekstur foto (mars-texture.jpg), cahaya dari Matahari,
-     tepi planet lebih gelap, atmosfer tipis di tepi
-   - Phobos dan Deimos: bentuk tidak beraturan, kawah Stickney di Phobos,
-     mengorbit di bidang ekuator Mars dengan rasio periode sesuai data
-   - Tombol "Lihat sistem": menampilkan Mars beserta kedua bulannya
-   - Diputar dengan seret, cubit, atau tombol zoom; berputar pelan lagi
-   - Klik kartu Olympus Mons atau Valles Marineris: kamera menuju lokasi itu
-   - Kontrol simulasi: Jeda/Main, kecepatan 0.5×–4×, garis orbit, dan Reset
-   - Berhenti saat tab tidak aktif, kualitas turun otomatis jika berat
-   - Jika WebGL atau Three.js tidak tersedia: pakai cadangan CSS (.nogl)
-   Catatan: skala jarak dan ukuran bulan sengaja diperbesar agar terlihat.
+   MARS — mars-3d.js (versi 7)
+   Planet Mars 3D interaktif dengan Three.js:
+   - Rotasi bebas 360° (quaternion): seret mouse atau satu jari, lalu momentum
+   - Rotasi harian otomatis, berhenti saat pengguna berinteraksi
+   - Olympus Mons sebagai relief 3D pada geometri bola (ketinggian dilebih-lebihkan)
+   - Mode eksplorasi: kamera menuju Olympus Mons, penanda lokasi, dan panel info
+   - Phobos dan Deimos mengorbit di bidang ekuator Mars
+   - Kontrol: Jeda, kecepatan, Auto, Orbit, Olympus, Planet, Reset, Lihat sistem
+   - Berhenti saat tab tidak aktif; jika WebGL tidak ada, pakai cadangan CSS (.nogl)
+   Catatan: skala jarak, ukuran bulan, dan tinggi gunung sengaja diperbesar agar terlihat.
    ========================================================= */
 (function () {
   "use strict";
@@ -33,7 +30,7 @@
   }
   if (!pw || !cv || typeof THREE === "undefined") { fail(); return; }
 
-  /* ----- Bersihkan elemen dekoratif yang membuat kotak dan efek berdenyut ----- */
+  /* ----- Gaya: bersihkan elemen dekoratif, kanvas lebih besar, area sentuh terpisah ----- */
   var cleanStyle = document.createElement("style");
   cleanStyle.textContent =
     ".ghost,.rays{display:none!important}" +
@@ -56,9 +53,11 @@
   var VS = [
     "varying vec3 vPos;",
     "varying vec3 vN;",
+    "varying vec3 vNO;",
     "varying vec3 vView;",
     "void main() {",
     "  vPos = position;",
+    "  vNO = normal;",
     "  vN = normalize(normalMatrix * normal);",
     "  vec4 mv = modelViewMatrix * vec4(position, 1.0);",
     "  vView = -mv.xyz;",
@@ -78,6 +77,7 @@ uniform vec3 uSunView;
 uniform vec3 uRim;
 varying vec3 vPos;
 varying vec3 vN;
+varying vec3 vNO;
 varying vec3 vView;
 
 float hash(vec3 p) {
@@ -149,14 +149,17 @@ void main() {
   vec3 q = normalize(vPos);
   vec3 sunO = normalize(uSunObj);
 
-  // bayangan dari relief kecil (hanya di desktop, dan hanya tanpa foto)
-  vec3 N = q;
+  // normal dari geometri (sudah memuat relief Olympus Mons)
+  vec3 Nb = normalize(vNO);
+  vec3 N = Nb;
+
+  // bayangan kecil dari derau (hanya di desktop, dan hanya tanpa foto)
   if (uLow < 0.5 && uHasMap < 0.5) {
     float e = 0.012;
     float h0 = H(q);
     vec3 g = vec3(H(q + vec3(e,0.0,0.0)) - h0, H(q + vec3(0.0,e,0.0)) - h0, H(q + vec3(0.0,0.0,e)) - h0) / e;
     g -= dot(g, q) * q;
-    N = normalize(q - g * 0.12);
+    N = normalize(Nb - g * 0.12);
   }
 
   // relief dari peta ketinggian (mars-bump.jpg), jika tersedia
@@ -171,7 +174,7 @@ void main() {
     vec2 gr = vec2(hR - hL, hU - hD);
     vec3 T = normalize(cross(vec3(0.0, 1.0, 0.0), q) + vec3(1e-4));
     vec3 B = cross(q, T);
-    N = normalize(q - (gr.x * T + gr.y * B) * 4.0);
+    N = normalize(Nb - (gr.x * T + gr.y * B) * 4.0);
   }
 
   vec3 alb;
@@ -266,7 +269,7 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-  /* ----- Three.js: renderer, scene, kamera ----- */
+  /* ----- Renderer, scene, kamera ----- */
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var mobile = window.innerWidth <= 700 || /Mobi|Android/i.test(navigator.userAgent);
   var renderer;
@@ -287,18 +290,21 @@ void main() {
   renderer.setClearColor(0x000000, 0);
 
   // K: kanvas 2,4× ukuran planet. Jarak kamera dikalikan K agar ukuran planet di layar tetap sama,
-  // sehingga cincin orbit Deimos tidak lagi terpotong di tepi kanvas
+  // sehingga cincin orbit tidak terpotong di tepi kanvas
   var K = 2.4;
-  var DIST = 5.0 * K, DIST_MIN = 4.2 * K, DIST_MAX = 10.0 * K, DIST_FOCUS = 4.5 * K, DIST_SYS = 10.0 * K;
+  var DIST = 5.0 * K, DIST_MIN = 4.2 * K, DIST_MAX = 10.0 * K, DIST_SYS = 10.0 * K;
+  var EXPLORE_DIST = 4.6, EXPLORE_MIN = 4.1;   // jarak dekat untuk melihat Olympus Mons (sudah termasuk K)
   var scene = new THREE.Scene();
   var camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
   var camDist = DIST, camDistT = DIST;
   camera.position.set(0, 0, camDist);
 
-  // tekstur sementara (1 piksel) sebelum foto Mars selesai dimuat
+  var AX_X = new THREE.Vector3(1, 0, 0), AX_Y = new THREE.Vector3(0, 1, 0), AX_Z = new THREE.Vector3(0, 0, 1);
+  var IDENT = new THREE.Quaternion();
+
+  // tekstur sementara (1 piksel) sebelum foto selesai dimuat
   var placeholder = new THREE.DataTexture(new Uint8Array([150, 80, 45, 255]), 1, 1, THREE.RGBAFormat);
   placeholder.needsUpdate = true;
-
   var placeholderBump = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
   placeholderBump.needsUpdate = true;
 
@@ -339,15 +345,15 @@ void main() {
   loadTex(TEXTURE_URL, function (tex) { uniforms.uMap.value = tex; uniforms.uHasMap.value = 1; });
   loadTex(BUMP_URL, function (tex) { uniforms.uBump.value = tex; uniforms.uHasBump.value = 1; });
 
-  var segW = mobile ? 64 : 128, segH = mobile ? 48 : 96;
-  var planetMat = new THREE.ShaderMaterial({ uniforms: uniforms, vertexShader: VS, fragmentShader: FS_PLANET });
-  var planet = new THREE.Mesh(new THREE.SphereGeometry(1, segW, segH), planetMat);
-  var tiltGroup = new THREE.Group();
-  tiltGroup.add(planet);
-  scene.add(tiltGroup);
+  /* ----- Derau dan fungsi bantu ----- */
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
+  // arah dari lintang dan bujur (konvensi sama dengan peta: u dari bujur, v dari lintang)
+  function dirFromLatLon(latDeg, lonDeg) {
+    var la = latDeg * Math.PI / 180, lo = lonDeg * Math.PI / 180;
+    return new THREE.Vector3(Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo));
+  }
 
-  /* ----- Derau sederhana untuk bentuk bulan (dihitung di CPU) ----- */
   function h3(x, y, z) {
     var s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
     return s - Math.floor(s);
@@ -369,6 +375,73 @@ void main() {
     return vnoise(x, y, z) * 0.6 + vnoise(x * 2.1, y * 2.1, z * 2.1) * 0.3 + vnoise(x * 4.3, y * 4.3, z * 4.3) * 0.1;
   }
 
+  /* ----- Olympus Mons: relief 3D pada permukaan bola ----- */
+  var OLY_LAT = 18.65, OLY_LON = -133.8;
+  var OLY_R = 0.088;   // jari-jari dasar (radian), sekitar 300 km dibagi jari-jari Mars
+  var OLY_H = 0.07;    // tinggi (dilebih-lebihkan; aslinya sekitar 22 km)
+  var P_OLY = dirFromLatLon(OLY_LAT, OLY_LON);
+
+  // tinggi relief pada titik v (satuan bola): gunung perisai landai, kaldera di puncak, tepi kaldera sedikit naik
+  function oxyHeight(v) {
+    var ang = Math.acos(clamp(v.dot(P_OLY), -1, 1));
+    var x = ang / OLY_R;
+    if (x >= 1.2) return 0;
+    var h = OLY_H * Math.pow(Math.max(0, 1 - x * x), 1.6);
+    var t = clamp((0.2 - x) / 0.15, 0, 1);
+    h -= OLY_H * 0.2 * t * t * (3 - 2 * t);
+    h += OLY_H * 0.08 * Math.exp(-Math.pow((x - 0.22) / 0.05, 2));
+    return h;
+  }
+
+  /* ----- Planet: geometri bola dengan relief Olympus Mons ----- */
+  var segW = mobile ? 128 : 256, segH = mobile ? 64 : 128;
+  var geo = new THREE.SphereGeometry(1, segW, segH);
+  var gp = geo.attributes.position, gv = new THREE.Vector3();
+  for (var gi = 0; gi < gp.count; gi++) {
+    gv.fromBufferAttribute(gp, gi).normalize();
+    var rr = 1 + 0.003 * (fbmCpu(gv.x * 3 + 1.7, gv.y * 3, gv.z * 3) - 0.5) + oxyHeight(gv);
+    gp.setXYZ(gi, gv.x * rr, gv.y * rr, gv.z * rr);
+  }
+  gp.needsUpdate = true;
+  geo.computeVertexNormals();
+
+  // samakan normal pada titik duplikat di garis sambungan bola agar tidak ada garis terang
+  (function smoothSeam() {
+    var nrm = geo.attributes.normal, buckets = {}, i, key;
+    var P = geo.attributes.position;
+    for (i = 0; i < P.count; i++) {
+      key = Math.round(P.getX(i) * 1e4) + "," + Math.round(P.getY(i) * 1e4) + "," + Math.round(P.getZ(i) * 1e4);
+      (buckets[key] = buckets[key] || []).push(i);
+    }
+    Object.keys(buckets).forEach(function (k) {
+      var list = buckets[k];
+      if (list.length < 2) return;
+      var sx = 0, sy = 0, sz = 0;
+      list.forEach(function (j) { sx += nrm.getX(j); sy += nrm.getY(j); sz += nrm.getZ(j); });
+      var l = Math.hypot(sx, sy, sz) || 1;
+      list.forEach(function (j) { nrm.setXYZ(j, sx / l, sy / l, sz / l); });
+    });
+    nrm.needsUpdate = true;
+  })();
+
+  var planetMat = new THREE.ShaderMaterial({ uniforms: uniforms, vertexShader: VS, fragmentShader: FS_PLANET });
+  var planet = new THREE.Mesh(geo, planetMat);
+
+  // penanda lokasi Olympus Mons di permukaan (ikut berputar bersama planet)
+  var marker = new THREE.Mesh(
+    new THREE.SphereGeometry(0.018, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffb27a })
+  );
+  marker.position.copy(P_OLY).multiplyScalar(1 + OLY_H + 0.02);
+  planet.add(marker);
+
+  // hierarki: globe (orientasi bebas) > tiltGroup (kemiringan sumbu Mars) > planet dan bulan
+  var globe = new THREE.Group();
+  var tiltGroup = new THREE.Group();
+  tiltGroup.add(planet);
+  globe.add(tiltGroup);
+  scene.add(globe);
+
   /* ----- Bulan: Phobos dan Deimos (skala visual, periode sesuai data) ----- */
   // Periode asli (detik) dari data NASA: Phobos 7 jam 39 menit, Deimos 30 jam 18 menit
   var PHOBOS_T = 27540, DEIMOS_T = 109080;
@@ -382,10 +455,9 @@ void main() {
       crater: null, craterR: 0, craterDepth: 0 }
   ];
 
-  // bentuk bulan: bola yang ditarik dan diberi derau, dengan kawah bila ada
   function makeMoonMesh(m) {
-    var geo = new THREE.SphereGeometry(1, 40, 28);
-    var pos = geo.attributes.position;
+    var g = new THREE.SphereGeometry(1, 40, 28);
+    var pos = g.attributes.position;
     var v = new THREE.Vector3();
     var cdir = m.crater ? new THREE.Vector3(m.crater[0], m.crater[1], m.crater[2]).normalize() : null;
     for (var i = 0; i < pos.count; i++) {
@@ -406,7 +478,7 @@ void main() {
       pos.setXYZ(i, v.x, v.y, v.z);
     }
     pos.needsUpdate = true;
-    geo.computeVertexNormals();
+    g.computeVertexNormals();
     var mat = new THREE.ShaderMaterial({
       uniforms: {
         uSunView: uniforms.uSunView,
@@ -419,19 +491,17 @@ void main() {
       vertexShader: VS,
       fragmentShader: FS_MOON
     });
-    return new THREE.Mesh(geo, mat);
+    return new THREE.Mesh(g, mat);
   }
 
   var orbitMats = [];
   MOONS.forEach(function (m) {
     m.mesh = makeMoonMesh(m);
-    // holder berputar di bidang ekuator Mars; bulan ada di ujung lengannya
     m.holder = new THREE.Group();
     m.holder.add(m.mesh);
     m.mesh.position.set(m.orbit, 0, 0);
     tiltGroup.add(m.holder);
 
-    // garis orbit tipis dan transparan
     var pts = [];
     for (var k = 0; k <= 128; k++) {
       var a = k / 128 * Math.PI * 2;
@@ -450,6 +520,7 @@ void main() {
     if (el) el.style.display = "none";
   });
 
+  /* ----- Ukuran kanvas ----- */
   function resize() {
     var s = Math.max(120, pw.clientWidth) * K;
     renderer.setPixelRatio(Math.min(dpr, Math.max(0.8, 2048 / s)));
@@ -461,83 +532,26 @@ void main() {
   if (window.ResizeObserver) new ResizeObserver(resize).observe(pw);
   else window.addEventListener("resize", resize);
 
-  /* ----- Interaksi: seret, cubit, zoom ----- */
-  var rot = 0, vel = 0;
-  var tilt = 0.44, tiltX = 0, tiltBase = 0.44, tiltOff = 0;
-  var dragging = false, lastX = 0, lastY = 0, pinch = 0;
-  var pts = {};
-
-  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function zoomBy(k) { camDistT = clamp(camDistT * k, DIST_MIN, DIST_MAX); }
-  function count() { return Object.keys(pts).length; }
-  function pinchDist() {
-    var ids = Object.keys(pts);
-    var a = pts[ids[0]], b = pts[ids[1]];
-    return Math.hypot(a.x - b.x, a.y - b.y) || 1;
-  }
-
-  /* ----- Fokus ke lokasi (dari kartu di bagian Fakta) ----- */
-  var focusing = false, focusRot = 0, focusLat = 0, focusTimer = 0;
-
-  // ubah sudut target agar yang terdekat dengan posisi sekarang (supaya putaran tidak berbalik jauh)
-  function nearAngle(target, ref) {
-    var TAU = Math.PI * 2;
-    var d = ((target - ref) % TAU + TAU * 1.5) % TAU - Math.PI;
-    return ref + d;
-  }
-
-  function releaseFocus() {
-    if (!focusing) return;
-    focusing = false;
-    camDistT = systemView ? DIST_SYS : DIST;
-    clearTimeout(focusTimer);
-  }
-
-  function focusOn(latDeg, lonDeg) {
-    var lat = latDeg * Math.PI / 180;
-    var lon = lonDeg * Math.PI / 180;
-    // posisi titik di permukaan, lalu sudut putar agar titik itu menghadap kamera
-    var a = Math.cos(lat) * Math.cos(lon);
-    var c = Math.cos(lat) * Math.sin(lon);
-    focusRot = nearAngle(Math.atan2(c, a) - Math.PI / 2, rot);
-    focusLat = lat;
-    focusing = true;
-    vel = 0;
-    camDistT = DIST_FOCUS;
-    clearTimeout(focusTimer);
-    focusTimer = setTimeout(releaseFocus, 9000);
-  }
-
-  // koordinat dari teks kartu (sumber: NASA, sesuai bagian Fakta)
-  var LOC = {
-    "Olympus Mons": [18.65, -133.8],
-    "Valles Marineris": [-8.5, -68]
-  };
-  var st = document.createElement("style");
-  st.textContent =
+  /* ----- Panel informasi Olympus Mons, tombol, dan gaya ----- */
+  var panelStyle = document.createElement("style");
+  panelStyle.textContent =
     ".loc-card{cursor:pointer;transition:border-color .4s ease,transform .4s ease}" +
-    ".loc-card:hover,.loc-card:focus-visible{border-color:rgba(255,106,43,.6);transform:translateY(-2px);outline:none}";
-  document.head.appendChild(st);
-
-  document.querySelectorAll("#menarik .card").forEach(function (card) {
-    var b = card.querySelector("b");
-    var name = b && b.textContent.trim();
-    if (!name || !LOC[name]) return;
-    card.classList.add("loc-card");
-    card.setAttribute("role", "button");
-    card.setAttribute("tabindex", "0");
-    card.setAttribute("aria-label", "Lihat " + name + " di planet");
-    var go = function () { focusOn(LOC[name][0], LOC[name][1]); };
-    card.addEventListener("click", go);
-    card.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
-    });
-  });
-
-  /* ----- Tampilan sistem (Mars + Phobos + Deimos) ----- */
-  var systemView = false;
-  var sysStyle = document.createElement("style");
-  sysStyle.textContent =
+    ".loc-card:hover,.loc-card:focus-visible{border-color:rgba(255,106,43,.6);transform:translateY(-2px);outline:none}" +
+    ".loc-panel{position:fixed;left:18px;top:92px;z-index:27;max-width:270px;padding:16px 18px;border-radius:10px;" +
+    "background:rgba(12,10,20,.6);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);" +
+    "color:#eceaf2;font-family:'Manrope',system-ui,sans-serif;font-size:13px;line-height:1.55;transition:opacity .6s ease}" +
+    ".loc-panel[hidden]{display:none}" +
+    ".loc-panel h4{font-family:'Syne',system-ui,sans-serif;font-size:18px;margin-bottom:6px}" +
+    ".loc-panel dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.06em;color:#a9a5b8}" +
+    ".loc-panel dd{color:#eceaf2;margin:0}" +
+    ".loc-panel p{margin-top:10px;color:#a9a5b8;font-size:12px}" +
+    ".sim-ctrl{position:fixed;left:18px;bottom:22px;z-index:26;display:flex;flex-wrap:wrap;gap:8px;max-width:calc(100vw - 150px)}" +
+    ".sim-ctrl button{min-width:44px;height:34px;padding:0 12px;border-radius:3px;border:1px solid rgba(255,255,255,.16);" +
+    "background:rgba(12,10,20,.55);color:#eceaf2;font-family:'Space Mono',ui-monospace,Menlo,monospace;font-size:10px;" +
+    "letter-spacing:.14em;text-transform:uppercase;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);" +
+    "transition:border-color .3s,background .3s}" +
+    ".sim-ctrl button:hover,.sim-ctrl button:focus-visible{border-color:#ff6a2b;outline:none}" +
+    ".sim-ctrl button[aria-pressed=\"false\"]{color:#8b8798}" +
     ".sys-btn{position:fixed;right:70px;bottom:22px;z-index:26;padding:9px 14px;border-radius:3px;" +
     "border:1px solid rgba(255,255,255,.16);background:rgba(12,10,20,.55);color:#eceaf2;" +
     "font-family:'Space Mono',ui-monospace,Menlo,monospace;font-size:10px;letter-spacing:.18em;" +
@@ -549,7 +563,31 @@ void main() {
     "text-transform:uppercase;color:#a9a5b8;text-align:right;opacity:0;transition:opacity .4s ease;pointer-events:none}" +
     ".sys-note.on{opacity:1}" +
     "@media (max-width:700px){.sys-btn,.sys-note{right:18px}}";
-  document.head.appendChild(sysStyle);
+  document.head.appendChild(panelStyle);
+
+  var panel = document.createElement("div");
+  panel.className = "loc-panel";
+  panel.hidden = true;
+  panel.innerHTML =
+    "<h4>Olympus Mons</h4>" +
+    "<dl><dt>Ketinggian</dt><dd>sekitar 22 km</dd>" +
+    "<dt>Diameter dasar</dt><dd>sekitar 600 km</dd>" +
+    "<dt>Kaldera</dt><dd>sekitar 80 km</dd></dl>" +
+    "<p>Gunung berapi perisai terbesar di tata surya. Lerengnya landai karena terbentuk dari lava yang mengalir berulang kali.</p>" +
+    "<p>Relief dalam visualisasi ini dilebih-lebihkan agar terlihat.</p>";
+  document.body.appendChild(panel);
+
+  var ctrlBox = document.createElement("div");
+  ctrlBox.className = "sim-ctrl";
+  ctrlBox.innerHTML =
+    '<button type="button" id="simPlay">Jeda</button>' +
+    '<button type="button" id="simSpeed">1×</button>' +
+    '<button type="button" id="simAuto" aria-pressed="true">Auto</button>' +
+    '<button type="button" id="simOrbit" aria-pressed="true">Orbit</button>' +
+    '<button type="button" id="simOly">Olympus</button>' +
+    '<button type="button" id="simPlanet">Planet</button>' +
+    '<button type="button" id="simReset">Reset</button>';
+  document.body.appendChild(ctrlBox);
 
   var sysBtn = document.createElement("button");
   sysBtn.type = "button";
@@ -563,52 +601,83 @@ void main() {
   sysNote.textContent = "Skala visual, bukan ukuran dan jarak sebenarnya";
   document.body.appendChild(sysNote);
 
-  function toggleSystem() {
-    systemView = !systemView;
-    releaseFocus();
-    camDistT = systemView ? DIST_SYS : DIST;
-    sysBtn.textContent = systemView ? "Kembali" : "Lihat sistem";
-    sysBtn.setAttribute("aria-pressed", systemView ? "true" : "false");
-    sysNote.classList.toggle("on", systemView);
-  }
-  sysBtn.addEventListener("click", toggleSystem);
+  var $ = function (id) { return document.getElementById(id); };
+  var simPlay = $("simPlay"), simSpeed = $("simSpeed"), simAuto = $("simAuto"), simOrbit = $("simOrbit");
+  var simOly = $("simOly"), simPlanet = $("simPlanet"), simReset = $("simReset");
 
-  /* ----- Kontrol simulasi: jeda, kecepatan, garis orbit, reset kamera ----- */
-  var paused = false, orbitOn = true, speedIdx = 1;
+  /* ----- Keadaan simulasi ----- */
+  var paused = false, orbitOn = true, autoOn = true, speedIdx = 1, systemView = false;
   var SPEEDS = [0.5, 1, 2, 4];
-  var ctrlStyle = document.createElement("style");
-  ctrlStyle.textContent =
-    ".sim-ctrl{position:fixed;left:18px;bottom:22px;z-index:26;display:flex;gap:8px}" +
-    ".sim-ctrl button{min-width:44px;height:34px;padding:0 12px;border-radius:3px;border:1px solid rgba(255,255,255,.16);" +
-    "background:rgba(12,10,20,.55);color:#eceaf2;font-family:'Space Mono',ui-monospace,Menlo,monospace;font-size:10px;" +
-    "letter-spacing:.14em;text-transform:uppercase;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);" +
-    "transition:border-color .3s,background .3s}" +
-    ".sim-ctrl button:hover,.sim-ctrl button:focus-visible{border-color:#ff6a2b;outline:none}" +
-    ".sim-ctrl button[aria-pressed=\"false\"]{color:#8b8798}";
-  document.head.appendChild(ctrlStyle);
+  var autoRate = reduce ? 0 : 0.05;     // rotasi harian Mars (rad/detik)
+  var simT = 0;                          // waktu simulasi bulan (detik)
+  var mode = "free";                     // "free" | "goto" | "return"
+  var goal = null;                       // lokasi tujuan saat mode "goto"
+  var dragging = false, lastX = 0, lastY = 0, pinch = 0, lastInteract = -10;
+  var mom = { x: 0, y: 0 };              // momentum rotasi (rad per frame)
+  var pts = {};
+  var DRAG_K = 0.0055;                   // rad per piksel seret
 
-  var ctrlBox = document.createElement("div");
-  ctrlBox.className = "sim-ctrl";
-  ctrlBox.innerHTML =
-    '<button type="button" id="simPlay">Jeda</button>' +
-    '<button type="button" id="simSpeed">1×</button>' +
-    '<button type="button" id="simOrbit" aria-pressed="true">Orbit</button>' +
-    '<button type="button" id="simReset">Reset</button>';
-  document.body.appendChild(ctrlBox);
-
-  var simPlay = document.getElementById("simPlay");
-  var simSpeed = document.getElementById("simSpeed");
-  var simOrbit = document.getElementById("simOrbit");
-  var simReset = document.getElementById("simReset");
-
-  function resetView() {
-    releaseFocus();
-    camDistT = systemView ? DIST_SYS : DIST;
-    rot = 0;
-    vel = 0;
-    tiltOff = 0;
+  function count() { return Object.keys(pts).length; }
+  function pinchDist() {
+    var ids = Object.keys(pts);
+    var a = pts[ids[0]], b = pts[ids[1]];
+    return Math.hypot(a.x - b.x, a.y - b.y) || 1;
   }
 
+  function zoomBy(k) {
+    var lo = mode === "goto" ? EXPLORE_MIN : DIST_MIN;
+    camDistT = clamp(camDistT * k, lo, DIST_MAX);
+  }
+
+  // putar globe dengan sudut (rad) di sekitar sumbu layar X dan Y
+  function applyDelta(ax, ay) {
+    var qx = new THREE.Quaternion().setFromAxisAngle(AX_X, ax);
+    var qy = new THREE.Quaternion().setFromAxisAngle(AX_Y, ay);
+    globe.quaternion.premultiply(qy.multiply(qx));
+  }
+
+  function setPanel(on) { panel.hidden = !on; }
+
+  function cancelGoto() {
+    if (mode === "goto") {
+      mode = "free";
+      goal = null;
+      setPanel(false);
+      camDistT = clamp(camDistT, DIST_MIN, DIST_MAX);
+    }
+  }
+
+  // kamera menuju lokasi di planet, dengan transisi halus
+  function gotoLoc(latDeg, lonDeg, dist, showPanel) {
+    goal = { P: dirFromLatLon(latDeg, lonDeg), panel: !!showPanel };
+    mode = "goto";
+    mom.x = 0; mom.y = 0;
+    camDistT = dist;
+    setPanel(!!showPanel);
+    lastInteract = performance.now() / 1000;
+  }
+
+  function returnToPlanet() {
+    goal = null;
+    mode = "return";
+    mom.x = 0; mom.y = 0;
+    setPanel(false);
+    camDistT = systemView ? DIST_SYS : DIST;
+  }
+
+  function resetAll() {
+    returnToPlanet();
+    autoOn = true;
+    paused = false;
+    orbitOn = true;
+    speedIdx = 1;
+    simPlay.textContent = "Jeda";
+    simSpeed.textContent = "1×";
+    simAuto.setAttribute("aria-pressed", "true");
+    simOrbit.setAttribute("aria-pressed", "true");
+  }
+
+  /* ----- Tombol kontrol ----- */
   simPlay.addEventListener("click", function () {
     paused = !paused;
     simPlay.textContent = paused ? "Main" : "Jeda";
@@ -617,18 +686,66 @@ void main() {
     speedIdx = (speedIdx + 1) % SPEEDS.length;
     simSpeed.textContent = SPEEDS[speedIdx] + "×";
   });
+  simAuto.addEventListener("click", function () {
+    autoOn = !autoOn;
+    simAuto.setAttribute("aria-pressed", autoOn ? "true" : "false");
+  });
   simOrbit.addEventListener("click", function () {
     orbitOn = !orbitOn;
     simOrbit.setAttribute("aria-pressed", orbitOn ? "true" : "false");
   });
-  simReset.addEventListener("click", resetView);
+  simOly.addEventListener("click", function () {
+    systemView = false;
+    sysBtn.textContent = "Lihat sistem";
+    sysBtn.setAttribute("aria-pressed", "false");
+    sysNote.classList.remove("on");
+    gotoLoc(OLY_LAT, OLY_LON, EXPLORE_DIST, true);
+  });
+  simPlanet.addEventListener("click", returnToPlanet);
+  simReset.addEventListener("click", resetAll);
 
-  /* ----- Seret dan cubit ----- */
+  sysBtn.addEventListener("click", function () {
+    systemView = !systemView;
+    cancelGoto();
+    camDistT = systemView ? DIST_SYS : DIST;
+    sysBtn.textContent = systemView ? "Kembali" : "Lihat sistem";
+    sysBtn.setAttribute("aria-pressed", systemView ? "true" : "false");
+    sysNote.classList.toggle("on", systemView);
+  });
+
+  // kartu di bagian Fakta: Olympus Mons dan Valles Marineris
+  var LOC = {
+    "Olympus Mons": { lat: OLY_LAT, lon: OLY_LON, panel: true },
+    "Valles Marineris": { lat: -8.5, lon: -68, panel: false }
+  };
+  document.querySelectorAll("#menarik .card").forEach(function (card) {
+    var b = card.querySelector("b");
+    var name = b && b.textContent.trim();
+    if (!name || !LOC[name]) return;
+    card.classList.add("loc-card");
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-label", "Lihat " + name + " di planet");
+    var go = function () { gotoLoc(LOC[name].lat, LOC[name].lon, EXPLORE_DIST, LOC[name].panel); };
+    card.addEventListener("click", go);
+    card.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+    });
+  });
+
+  /* ----- Seret, momentum, dan cubit (rotasi bebas 360°) ----- */
   hit.addEventListener("pointerdown", function (e) {
-    releaseFocus();
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     try { hit.setPointerCapture(e.pointerId); } catch (err) {}
-    if (count() === 1) { dragging = true; lastX = e.clientX; lastY = e.clientY; }
+    if (count() === 1) {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      mom.x = 0; mom.y = 0;
+      cancelGoto();
+      mode = "free";
+      lastInteract = performance.now() / 1000;
+    }
     if (count() === 2) { dragging = false; pinch = pinchDist(); }
   });
 
@@ -645,9 +762,11 @@ void main() {
       var dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      vel = dx * 0.005;
-      rot += vel;
-      tiltOff = clamp(tiltOff + dy * 0.002, -0.4, 0.4);
+      var ax = dy * DRAG_K, ay = dx * DRAG_K;
+      applyDelta(ax, ay);
+      mom.x = ax;
+      mom.y = ay;
+      lastInteract = performance.now() / 1000;
     }
   });
 
@@ -662,6 +781,7 @@ void main() {
       lastY = pts[k].y;
     }
     if (left < 2) pinch = 0;
+    lastInteract = performance.now() / 1000;
   }
   hit.addEventListener("pointerup", endPointer);
   hit.addEventListener("pointercancel", endPointer);
@@ -676,15 +796,9 @@ void main() {
     var el = document.getElementById(id);
     if (el) el.addEventListener("click", fn);
   }
-  bind("zin", function () { releaseFocus(); zoomBy(0.85); });
-  bind("zout", function () { releaseFocus(); zoomBy(1.18); });
-  bind("zreset", function () {
-    releaseFocus();
-    camDistT = systemView ? DIST_SYS : DIST;
-    rot = 0;
-    vel = 0;
-    tiltOff = 0;
-  });
+  bind("zin", function () { zoomBy(0.85); });
+  bind("zout", function () { zoomBy(1.18); });
+  bind("zreset", function () { returnToPlanet(); });
 
   // arah cahaya ikut gerakan mouse
   window.addEventListener("pointermove", function (e) {
@@ -695,21 +809,20 @@ void main() {
   }, { passive: true });
 
   /* ----- Antarmuka untuk script.js ----- */
+  var tiltBase = 0.44, tilt = 0.44;
   api.setTheme = function (rgb, t) {
     uniforms.uRim.value.set(rgb[0], rgb[1], rgb[2]);
     tiltBase = t;
   };
   api.nudge = function (amount) {
-    vel = clamp(vel + amount, -0.05, 0.05);
+    mom.y = clamp(mom.y + amount, -0.05, 0.05);
   };
-  api.focusOn = focusOn;
+  api.focusOn = function (lat, lon) { gotoLoc(lat, lon, EXPLORE_DIST, false); };
 
-  /* ----- Loop render ----- */
-  var q = new THREE.Quaternion();
+  /* ----- Loop render (berbasis delta time) ----- */
+  var q = new THREE.Quaternion(), goalQ = new THREE.Quaternion(), vTmp = new THREE.Vector3();
   var running = true, rafId = 0;
   var last = performance.now(), t0 = last, ema = 1 / 60, frames = 0;
-  var autoSpeed = reduce ? 0 : 0.05;
-  var simT = 0;   // waktu simulasi bulan (detik), tidak ikut berhenti saat fokus
 
   function frame(now) {
     if (!running) return;
@@ -717,38 +830,56 @@ void main() {
     var dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     var t = (now - t0) / 1000;
+    var f60 = dt * 60;                              // faktor untuk kecepatan konsisten di semua perangkat
+    var nowS = now / 1000;
 
-    if (focusing) {
-      rot += (focusRot - rot) * 0.06;
-      vel = 0;
-    } else {
-      if (!dragging) { rot += vel; vel *= 0.93; }
-      rot += autoSpeed * dt * (paused ? 0 : SPEEDS[speedIdx]);
+    // momentum setelah seret dilepas
+    if (mode === "free" && !dragging && (Math.abs(mom.x) + Math.abs(mom.y)) > 0.00005) {
+      applyDelta(mom.x, mom.y);
+      var decay = Math.pow(0.93, f60);
+      mom.x *= decay;
+      mom.y *= decay;
     }
 
-    // saat fokus, kemiringan dan lintang diatur agar lokasi tepat di tengah
-    var tiltZGoal = focusing ? 0 : tiltBase + tiltOff;
-    var tiltXGoal = focusing ? focusLat : 0;
-    tilt += (tiltZGoal - tilt) * 0.05;
-    tiltX += (tiltXGoal - tiltX) * 0.05;
-    camDist += (camDistT - camDist) * 0.08;
-    camera.position.set(0, 0, camDist);
+    // rotasi harian Mars: berhenti saat jeda, saat berinteraksi, atau saat menuju lokasi
+    var idle = nowS - lastInteract > 2.5;
+    if (mode === "free" && autoOn && !paused && !dragging && idle) {
+      planet.rotation.y += autoRate * dt * SPEEDS[speedIdx];
+    }
 
-    planet.rotation.y = rot;
-    tiltGroup.rotation.set(tiltX, 0, tilt);
+    // menuju lokasi (Olympus Mons, dll.): putaran harian dihentikan agar lokasi tetap di depan
+    if (mode === "goto" && goal) {
+      planet.rotation.y *= Math.pow(0.92, f60);
+      vTmp.copy(goal.P).applyAxisAngle(AX_Y, planet.rotation.y).applyAxisAngle(AX_Z, tilt);
+      goalQ.setFromUnitVectors(vTmp.normalize(), AX_Z);
+      globe.quaternion.slerp(goalQ, 1 - Math.pow(0.94, f60));
+    }
+
+    // kembali ke tampilan planet utuh
+    if (mode === "return") {
+      globe.quaternion.slerp(IDENT, 1 - Math.pow(0.92, f60));
+      planet.rotation.y *= Math.pow(0.95, f60);
+      if (globe.quaternion.angleTo(IDENT) < 0.003) mode = "free";
+    }
+
+    // kemiringan sumbu dan jarak kamera mengikuti target dengan halus
+    tilt += (tiltBase - tilt) * (1 - Math.pow(0.95, f60));
+    tiltGroup.rotation.z = tilt;
+    camDist += (camDistT - camDist) * (1 - Math.pow(0.92, f60));
+    camera.position.set(0, 0, camDist);
     uniforms.uTime.value = t;
 
-    // orbit bulan: periode sesuai data (dengan rasio Phobos : Deimos yang benar)
+    // bulan mengorbit sesuai periode (dihentikan saat jeda)
     simT += dt * (reduce || paused ? 0 : SPEEDS[speedIdx]);
     MOONS.forEach(function (m) {
       m.holder.rotation.set(m.incl, m.phase + Math.PI * 2 * simT / m.period, 0);
     });
     var orbitTarget = orbitOn ? (systemView ? 0.22 : 0.08) : 0;
     orbitMats.forEach(function (mat) {
-      mat.opacity += (orbitTarget - mat.opacity) * 0.08;
+      mat.opacity += (orbitTarget - mat.opacity) * (1 - Math.pow(0.92, f60));
     });
 
-    // arah matahari di ruang objek (ikut putaran planet) dan di ruang kamera
+    // arah matahari di ruang objek (ikut seluruh orientasi) dan di ruang kamera
     planet.getWorldQuaternion(q).invert();
     uniforms.uSunObj.value.copy(sunWorld).applyQuaternion(q);
     camera.updateMatrixWorld();
