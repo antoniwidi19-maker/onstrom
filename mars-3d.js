@@ -1,5 +1,5 @@
 /* =========================================================
-   MARS — mars-3d.js (versi 9)
+   MARS — mars-3d.js (versi 10)
    Planet Mars 3D interaktif dengan Three.js:
    - Rotasi bebas 360° (quaternion): seret mouse atau satu jari, lalu momentum
    - Rotasi harian otomatis, berhenti saat pengguna berinteraksi
@@ -7,7 +7,6 @@
    - Mode eksplorasi: kamera menuju Olympus Mons, penanda lokasi, dan panel info
    - Phobos dan Deimos mengorbit di bidang ekuator Mars
    - Kontrol: Jeda, kecepatan, Auto, Orbit, Olympus, Planet, Reset, Lihat sistem
-   - Planet dipusatkan: transform #pw dipaksa memakai rumus pusat yang benar
    - Berhenti saat tab tidak aktif; jika WebGL tidak ada, pakai cadangan CSS (.nogl)
    Catatan: skala jarak, ukuran bulan, dan tinggi gunung sengaja diperbesar agar terlihat.
    ========================================================= */
@@ -42,7 +41,10 @@
     ".pw-hit{position:absolute;inset:0;z-index:3;pointer-events:auto;touch-action:pan-y;cursor:grab}" +
     ".pw-hit:active{cursor:grabbing}" +
     "#pw{left:50%!important;margin:0!important;transform:translate(calc(-50% + var(--x,0px)),-50%) scale(var(--s,1))!important}" +
-    "@media (min-width:701px){#pw{top:42%!important}}";
+    "@media (min-width:701px){" +
+    "#pw{top:42%!important;left:70%!important;width:min(72vmin,680px)!important;" +
+    "transform:translate(calc(-50% + clamp(-10vw,var(--x,0px),10vw)),-50%) scale(var(--s,1))!important}" +
+    "}";
   document.head.appendChild(cleanStyle);
 
   // area sentuh (seukuran planet) terpisah dari kanvas, supaya kanvas yang lebih besar tidak menangkap klik di sekitarnya
