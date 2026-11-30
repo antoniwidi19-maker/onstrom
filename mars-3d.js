@@ -1,5 +1,5 @@
 /* =========================================================
-   MARS — mars-3d.js (versi 7)
+   MARS — mars-3d.js (versi 7, final)
    Planet Mars 3D interaktif dengan Three.js:
    - Rotasi bebas 360° (quaternion): seret mouse atau satu jari, lalu momentum
    - Rotasi harian otomatis, berhenti saat pengguna berinteraksi
@@ -39,8 +39,7 @@
     ".pw{overflow:visible!important}" +
     "#cv{left:-70%!important;top:-70%!important;width:240%!important;height:240%!important;inset:auto!important;pointer-events:none!important}" +
     ".pw-hit{position:absolute;inset:0;z-index:3;pointer-events:auto;touch-action:pan-y;cursor:grab}" +
-    ".pw-hit:active{cursor:grabbing}" +
-    "@media (min-width:701px){.pw{top:42%!important}}";
+    ".pw-hit:active{cursor:grabbing}";
   document.head.appendChild(cleanStyle);
 
   // area sentuh (seukuran planet) terpisah dari kanvas, supaya kanvas yang lebih besar tidak menangkap klik di sekitarnya
